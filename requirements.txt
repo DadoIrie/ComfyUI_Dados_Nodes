@@ -6,3 +6,4 @@ replicate
 datasets
 gensim>=4.4.0
 nltk
+sentence_transformers

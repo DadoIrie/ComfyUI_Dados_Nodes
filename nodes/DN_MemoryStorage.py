@@ -1,6 +1,6 @@
 import json
 import os
-import random
+import hashlib
 
 from .. import constants
 from comfy_api.latest import io
@@ -84,4 +84,8 @@ class DN_MemoryStorage(io.ComfyNode):
 
     @classmethod
     def fingerprint_inputs(cls, **kwargs):
-        return random.random()
+        key = kwargs.get("key")
+        if isinstance(key, list):
+            key = key[0] if key else ""
+        stored = cls._read_store().get((key or "").strip())
+        return hashlib.sha256(json.dumps(stored, sort_keys=True, default=str).encode()).hexdigest()
