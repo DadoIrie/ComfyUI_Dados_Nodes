@@ -53,7 +53,7 @@ class DN_WildcardsProcessor(io.ComfyNode):
         generator = RandomPromptGenerator(wildcard_manager, seed=seed)
 
         generated = generator.generate(text, num_images=prompts)
-        processed_text = list(generated) if generated else [text]
+        processed_text = [p.strip() for p in generated] if generated else [text.strip()]
 
         return io.NodeOutput(processed_text, seed)
 

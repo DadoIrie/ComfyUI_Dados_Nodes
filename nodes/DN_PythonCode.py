@@ -1,8 +1,16 @@
 from urllib.parse import urlparse
 from comfy_api.latest import io
 import requests
+import json
+from pathlib import Path
+from aiohttp import web
+from .utils.api_routes import register_operation_handler
+
+from .. import constants
 
 class DN_PythonCode(io.ComfyNode):
+    SNIPPETS_FILE = Path(constants.USER_DATA_DIR) / "python_snippets.json"
+
     _generation_dict = {"count": 0}
     _sandbox_template0 = '''\
 import random
@@ -129,7 +137,30 @@ _result.append(_string_function(_a, _b, _c, _int1, _int2, _int3, _seed))
     @classmethod
     def fingerprint_inputs(cls, **kwargs):
         return kwargs['seed']
-    #@classmethod
-    #def fingerprint_inputs(cls, **kwargs):
-        #cls._generation_dict["count"] += 1
-        #return str(cls._generation_dict["count"])
+
+@register_operation_handler
+async def handle_python_code_operations(request):
+    data = await request.json()
+    operation = data.get("operation")
+    if operation not in ("dn_python_get_snippets", "dn_python_save_snippet", "dn_python_delete_snippet"):
+        return None
+
+    path = DN_PythonCode.SNIPPETS_FILE
+    snippets = json.loads(path.read_text(encoding="utf-8").strip() or "{}") if path.is_file() else {}
+
+    if operation == "dn_python_get_snippets":
+        return web.json_response({"snippets": snippets})
+
+    payload = data.get("payload") or {}
+    name = (payload.get("name") or "").strip()
+    if not name or name == "None":
+        return web.json_response({"error": "Invalid snippet name"}, status=400)
+
+    if operation == "dn_python_delete_snippet":
+        snippets.pop(name, None)
+    else:
+        snippets[name] = payload.get("code", "")
+
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(snippets, indent=2, ensure_ascii=False), encoding="utf-8")
+    return web.json_response({"status": "ok", "snippets": snippets})

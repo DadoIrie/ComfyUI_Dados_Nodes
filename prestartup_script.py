@@ -1,7 +1,9 @@
 import importlib.util
+import json
 import re
 from pathlib import Path
-from importlib.metadata import distribution, PackageNotFoundError
+from importlib.metadata import distribution, distributions, PackageNotFoundError
+import shutil
 import subprocess
 import sys
 import os
@@ -82,17 +84,93 @@ def ensure_py3pin():
     else:
         print("✅ py3pin already installed.")
 
-def ensure_dynamicprompts():
-    if importlib.util.find_spec("dynamicprompts") is None:
-        print("dynamicprompts is not installed. Installing...")
-        try:
-            subprocess.check_call([sys.executable, "-m", "pip", "install", "git+https://github.com/DadoIrie/dynamicprompts.git"])
-            print("dynamicprompts installed successfully.")
-        except subprocess.CalledProcessError as e:
-            print(f"Failed to install dynamicprompts: {e}")
+def normalize_git_url(url: str) -> str:
+    return url.strip().rstrip("/").removesuffix(".git").lower()
+
+
+def find_distribution(package_name: str):
+    for dist in distributions():
+        if dist.metadata.get("Name", "").lower() == package_name.lower():
+            return dist
+    return None
+
+
+def get_remote_head_commit(repo_url: str) -> str | None:
+    if not shutil.which("git"):
+        return None
+    result = subprocess.run(
+        ["git", "ls-remote", repo_url, "HEAD"],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if result.returncode != 0 or not result.stdout.strip():
+        return None
+    return result.stdout.split()[0]
+
+
+def confirm_replace(package_name: str, repo_url: str) -> bool:
+    if not sys.stdin or not sys.stdin.isatty():
+        print(f"⚠️ Non-interactive shell; keeping existing {package_name}.")
+        return False
+
+    while True:
+        answer = input(f"Replace existing {package_name} with {repo_url}? [Y/n]: ").strip().lower()
+        if answer in ("", "y", "yes"):
+            return True
+        if answer in ("n", "no"):
+            return False
+        print("Please enter y/yes or n/no (or press Enter for yes).")
+
+
+def install_git_package(package_name: str, repo_url: str, replace: bool = False) -> None:
+    if replace:
+        subprocess.run(
+            [sys.executable, "-m", "pip", "uninstall", "-y", package_name],
+            check=False,
+        )
+    result = subprocess.run(
+        [sys.executable, "-m", "pip", "install", "--no-cache-dir", f"git+{repo_url}"],
+        check=False,
+    )
+    if result.returncode == 0:
+        print(f"✅ {package_name} installed from {repo_url}.")
     else:
-        print("✅ dynamicprompts already installed.")
+        print(f"❌ Failed to install {package_name} from {repo_url}.")
+
+
+def ensure_git_package(package_name: str, repo_url: str) -> None:
+    dist = find_distribution(package_name)
+
+    # C: Not installed -> install automatically
+    if dist is None:
+        print(f"⬇️ {package_name} not found. Installing from {repo_url}...")
+        install_git_package(package_name, repo_url, replace=False)
+        return
+
+    # A: Different package/fork installed -> prompt [Y/n] (default Yes)
+    direct_url = json.loads(dist.read_text("direct_url.json") or "{}")
+    if normalize_git_url(direct_url.get("url", "")) != normalize_git_url(repo_url):
+        print(f"⚠️ A different '{package_name}' package is currently installed.")
+        if confirm_replace(package_name, repo_url):
+            install_git_package(package_name, repo_url, replace=True)
+        else:
+            print(f"ℹ️ Keeping existing {package_name} installation.")
+        return
+
+    # B: Your fork installed -> compare live commits and update if behind
+    remote_commit = get_remote_head_commit(repo_url)
+    if remote_commit is None:
+        print(f"✅ {package_name} installed (skipped update check — git unavailable or offline).")
+        return
+
+    installed_commit = direct_url.get("vcs_info", {}).get("commit_id")
+    if installed_commit != remote_commit:
+        print(f"⬇️ Updating {package_name} ({(installed_commit or 'unknown')[:7]} -> {remote_commit[:7]})...")
+        install_git_package(package_name, repo_url, replace=True)
+    else:
+        print(f"✅ {package_name} is up to date ({remote_commit[:7]}).")
 
 
 ensure_py3pin()
-ensure_dynamicprompts()
+ensure_git_package("dynamicprompts", "https://github.com/DadoIrie/dynamicprompts.git")
